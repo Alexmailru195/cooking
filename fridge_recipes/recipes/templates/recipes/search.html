@@ -1,0 +1,400 @@
+<!-- templates/recipes/search.html -->
+{% extends 'base.html' %}
+
+{% block content %}
+<!-- Форма отправки -->
+<form method="post" id="search-form">
+    {% csrf_token %}
+    <input type="hidden" id="ingredients-input" name="ingredients" value="{{ form.ingredients.value|default:'' }}">
+
+    <!-- Фильтр по времени -->
+    <div class="mb-3">
+        {{ form.max_time.label_tag }}
+        {{ form.max_time }}
+        <div class="form-text">Оставьте пустым, чтобы не фильтровать по времени.</div>
+    </div>
+
+    <!-- Кнопки -->
+    <div class="d-flex gap-2 mb-4">
+        <button id="submit-btn" type="submit" class="btn btn-primary">
+            <i class="fas fa-search me-1"></i> Найти рецепты
+        </button>
+        {% if request.session.fridge_ingredients %}
+        <a href="{% url 'clear_fridge' %}" class="btn btn-outline-secondary">
+            <i class="fas fa-trash me-1"></i> Очистить холодильник
+        </a>
+        {% endif %}
+    </div>
+</form>
+
+<!-- Индикатор загрузки -->
+<div class="loading" id="loading" style="display: none;">
+    <div class="spinner-border text-primary" role="status"></div>
+    <span class="spinner-text">Ищем рецепты... это займёт 2–3 секунды</span>
+</div>
+
+<!-- Поиск по ингредиентам -->
+<div class="mb-4">
+    <input type="text" id="ingredient-search" class="form-control"
+           placeholder="Найти ингредиент (например: помидоры, чеснок...)">
+</div>
+
+<!-- Категории ингредиентов -->
+{% for category, ingredients in ingredient_categories.items %}
+<div class="ingredient-category mb-4">
+    <div class="d-flex justify-content-between align-items-center">
+        <h5 class="mb-0 text-primary category-title">{{ category }}</h5>
+        <button class="btn btn-sm toggle-btn" data-category="cat-{{ forloop.counter0 }}">
+            <i class="fas fa-chevron-down"></i>
+        </button>
+    </div>
+    <div class="ingredient-list mt-2" id="cat-{{ forloop.counter0 }}">
+        <div class="d-flex flex-wrap gap-3">
+            {% for name, icon in ingredients %}
+            <div class="ingredient-selector" data-ingredient="{{ name }}" data-category="{{ category }}">
+                <div class="ingredient-icon">
+                    <i class="{{ icon }}"></i>
+                    <span class="ingredient-text">{{ name }}</span>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endfor %}
+
+<!-- Выбранные ингредиенты -->
+<div id="selected-ingredients" class="mb-4"></div>
+
+<!-- Результаты -->
+{% if results %}
+<div class="mt-5">
+    <h3 class="mb-4 text-success">
+        <i class="fas fa-clipboard-list me-2"></i>Найдено рецептов: {{ results|length }}
+    </h3>
+
+    <div id="recipes-container"></div>
+
+    <!-- Пагинация -->
+    <nav class="mt-4 d-flex justify-content-center" id="pagination-bottom"></nav>
+</div>
+{% elif request.method == "POST" %}
+<div class="alert alert-warning mt-4" role="alert">
+    <i class="fas fa-exclamation-triangle me-2"></i>
+    Ничего не найдено 😢 Попробуйте другие ингредиенты.
+</div>
+{% endif %}
+
+<!-- ЕДИНЫЙ JavaScript -->
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const input = document.getElementById('ingredients-input');
+        const selectors = document.querySelectorAll('.ingredient-selector');
+        const selectedContainer = document.getElementById('selected-ingredients');
+        const submitBtn = document.getElementById('submit-btn');
+        const loading = document.getElementById('loading');
+
+        const saved = input.value ? input.value.split(/[,\\n]/).map(s => s.trim()).filter(s => s) : [];
+        const selectedSet = new Set(saved);
+
+        function updateUI() {
+            input.value = Array.from(selectedSet).join(', ');
+            selectedContainer.innerHTML = selectedSet.size ? '<h5 class="mb-2">Выбрано:</h5>' : '';
+            selectedSet.forEach(ing => {
+                const tag = document.createElement('span');
+                tag.className = 'selected-tag';
+                tag.textContent = ing;
+                selectedContainer.appendChild(tag);
+            });
+            selectors.forEach(sel => {
+                sel.classList.toggle('selected', selectedSet.has(sel.dataset.ingredient));
+            });
+        }
+
+        selectors.forEach(sel => {
+            sel.addEventListener('click', () => {
+                const ing = sel.dataset.ingredient;
+                selectedSet.has(ing) ? selectedSet.delete(ing) : selectedSet.add(ing);
+                updateUI();
+            });
+        });
+
+        if (submitBtn) {
+            submitBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                loading.style.display = 'block';
+                document.getElementById('search-form').submit();
+            });
+        }
+
+        updateUI();
+
+        // --- Пагинация и рецепты ---
+        const recipesData = {% if results %}{{ results_json|safe }}{% else %}[]{% endif %};
+        const favorites = {% if request.session.favorites %}{{ request.session.favorites|safe }}{% else %}[]{% endif %};
+
+        if (recipesData.length > 0) {
+            const recipesPerPage = 12;
+            let currentPage = 1;
+
+            function renderPage(page) {
+                const start = (page - 1) * recipesPerPage;
+                const end = start + recipesPerPage;
+                const pageRecipes = recipesData.slice(start, end);
+                const container = document.getElementById('recipes-container');
+                container.innerHTML = '';
+
+                if (pageRecipes.length === 0) {
+                    container.innerHTML = '<p class="text-muted">Рецепты не найдены.</p>';
+                    return;
+                }
+
+                let html = '<div class="row g-4">';
+                pageRecipes.forEach(recipe => {
+                    const isFav = favorites.includes(recipe.id);
+                    const favIcon = isFav ? 'fas fa-heart text-danger' : 'far fa-heart';
+                    const favText = isFav ? 'В избранном' : 'В избранное';
+
+                    html += `
+                    <div class="col-md-6 col-lg-4">
+                        <div class="card recipe-card h-100 shadow-sm">
+                            <img src="${recipe.image}" class="card-img-top" alt="${recipe.title}"
+                                 onerror="this.src='https://via.placeholder.com/300x200?text=No+Image'">
+                            <div class="card-body d-flex flex-column">
+                                <h5 class="card-title">${recipe.title}</h5>
+                                <p class="text-muted small">
+                                    Используется: ${recipe.usedIngredientCount} из ${recipe.totalIngredients}
+                                </p>
+                                ${recipe.missedIngredientCount > 0 ?
+                                    `<span class="badge bg-warning text-dark mb-2">
+                                        <i class="fas fa-exclamation-circle"></i> Не хватает: ${recipe.missedIngredientCount}
+                                    </span>` :
+                                    `<span class="badge bg-success mb-2">
+                                        <i class="fas fa-check-circle"></i> Всё есть!
+                                    </span>`
+                                }
+                                <a href="/recipe/${recipe.id}/" class="btn btn-outline-primary mt-auto">
+                                    Подробнее →
+                                </a>
+                                <a href="{% if recipe.is_local %}/recipe/local/{{ recipe.id }}/{% else %}/recipe/{{ recipe.id }}/{% endif %}" class="btn btn-outline-primary mt-auto">
+        Подробнее →
+    </a>
+                                <button class="btn btn-sm favorite-btn mt-2" data-recipe-id="${recipe.id}">
+                                    <i class="${favIcon}"></i> ${favText}
+                                </button>
+                            </div>
+                        </div>
+                    </div>`;
+                });
+                html += '</div>';
+                container.innerHTML = html;
+
+                document.querySelectorAll('.favorite-btn').forEach(btn => {
+                    btn.addEventListener('click', function () {
+                        const id = parseInt(this.dataset.recipeId);
+                        fetch(`/favorite/${id}/`, {
+                            method: 'POST',
+                            headers: { 'X-CSRFToken': '{{ csrf_token }}' }
+                        })
+                        .then(res => res.json())
+                        .then(data => {
+                            const icon = this.querySelector('i');
+                            if (data.is_favorite) {
+                                icon.className = 'fas fa-heart text-danger';
+                                this.innerHTML = '<i class="fas fa-heart text-danger"></i> В избранном';
+                            } else {
+                                icon.className = 'far fa-heart';
+                                this.innerHTML = '<i class="far fa-heart"></i> В избранное';
+                            }
+                        });
+                    });
+                });
+            }
+
+            function renderPagination() {
+                const totalPages = Math.ceil(recipesData.length / recipesPerPage);
+                const bottom = document.getElementById('pagination-bottom');
+
+                if (totalPages <= 1) {
+                    if (bottom) bottom.style.display = 'none';
+                    return;
+                }
+
+                if (bottom) {
+                    bottom.style.display = 'flex';
+                    let html = `<ul class="pagination">`;
+                    for (let i = 1; i <= totalPages; i++) {
+                        html += `<li class="page-item ${i === currentPage ? 'active' : ''}">
+                                    <a class="page-link" href="#" data-page="${i}">${i}</a>
+                                 </li>`;
+                    }
+                    html += `</ul>`;
+                    bottom.innerHTML = html;
+
+                    bottom.querySelectorAll('.page-link').forEach(a => {
+                        a.addEventListener('click', e => {
+                            e.preventDefault();
+                            currentPage = parseInt(e.target.dataset.page);
+                            renderPage(currentPage);
+                            renderPagination();
+                        });
+                    });
+                }
+            }
+
+            renderPage(currentPage);
+            renderPagination();
+        }
+    });
+
+
+    // === Аккордеон ===
+document.querySelectorAll('.category-title, .toggle-btn').forEach(el => {
+    el.addEventListener('click', function() {
+        const btn = this.classList.contains('toggle-btn') ? this : this.nextElementSibling;
+        const targetId = btn.dataset.category;
+        const target = document.getElementById(targetId);
+        const icon = btn.querySelector('i');
+
+        if (target.classList.contains('hidden')) {
+            target.classList.remove('hidden');
+            btn.classList.remove('rotated');
+            icon.className = 'fas fa-chevron-down';
+        } else {
+            target.classList.add('hidden');
+            btn.classList.add('rotated');
+            icon.className = 'fas fa-chevron-up';
+        }
+    });
+});
+
+// === Поиск по ингредиентам ===
+const searchInput = document.getElementById('ingredient-search');
+if (searchInput) {
+    searchInput.addEventListener('input', function() {
+        const query = this.value.trim().toLowerCase();
+        const selectors = document.querySelectorAll('.ingredient-selector');
+        let hasVisible = false;
+
+        selectors.forEach(sel => {
+            const text = sel.dataset.ingredient.toLowerCase();
+            const isVisible = query === '' || text.includes(query);
+            sel.classList.toggle('hidden', !isVisible);
+            if (isVisible) hasVisible = true;
+        });
+
+        // Показываем/скрываем категории
+        document.querySelectorAll('.ingredient-category').forEach(cat => {
+            const visibleInCat = cat.querySelectorAll('.ingredient-selector:not(.hidden)').length > 0;
+            cat.style.display = (query === '' || visibleInCat) ? 'block' : 'none';
+        });
+    });
+}
+
+    // Сохранение состояния
+const toggleBtns = document.querySelectorAll('.toggle-btn');
+toggleBtns.forEach(btn => {
+    const key = `accordion_${btn.dataset.category}`;
+    const isOpen = localStorage.getItem(key) !== 'closed';
+    const target = document.getElementById(btn.dataset.category);
+    if (!isOpen) {
+        target.classList.add('hidden');
+        btn.classList.add('rotated');
+        btn.querySelector('i').className = 'fas fa-chevron-up';
+    }
+
+    btn.addEventListener('click', () => {
+        const isOpenNow = !target.classList.contains('hidden');
+        localStorage.setItem(key, isOpenNow ? 'open' : 'closed');
+    });
+});
+</script>
+
+<!-- Стили -->
+<style>
+    .ingredient-selector {
+        cursor: pointer;
+        user-select: none;
+        transition: transform 0.2s, opacity 0.2s;
+    }
+    .ingredient-selector:hover {
+        transform: scale(1.03);
+        opacity: 0.95;
+    }
+    .ingredient-selector.selected .ingredient-icon {
+        background-color: #e3f2fd;
+        border: 2px solid #1976d2;
+        border-radius: 12px;
+    }
+    .ingredient-icon {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        width: 85px;
+        padding: 12px 6px;
+        background: #f9f9f9;
+        border-radius: 10px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+    }
+    .ingredient-icon i {
+        font-size: 1.8rem;
+        margin-bottom: 6px;
+        color: #333;
+    }
+    .ingredient-text {
+        font-size: 0.85rem;
+        color: #111;
+        font-weight: 500;
+        text-align: center;
+        line-height: 1.2;
+    }
+    .selected-tag {
+        display: inline-block;
+        background: #1976d2;
+        color: white;
+        padding: 6px 12px;
+        border-radius: 20px;
+        margin: 0 8px 8px 0;
+        font-size: 0.9rem;
+        font-weight: 500;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+    }
+    .loading {
+        text-align: center;
+        padding: 20px;
+    }
+
+    /* Заголовки категорий */
+#selected-ingredients h5 {
+    font-size: 1.1rem;
+    color: #1976d2;
+    margin-top: 1rem;
+}
+
+    .ingredient-category {
+    border-bottom: 1px solid #eee;
+    padding-bottom: 16px;
+}
+.category-title {
+    cursor: pointer;
+    user-select: none;
+}
+.toggle-btn {
+    background: none;
+    border: none;
+    color: #1976d2;
+    transition: transform 0.2s;
+}
+.toggle-btn.rotated {
+    transform: rotate(180deg);
+}
+.ingredient-list.hidden {
+    display: none;
+}
+.ingredient-selector.hidden {
+    display: none;
+}
+</style>
+
+{% endblock %}

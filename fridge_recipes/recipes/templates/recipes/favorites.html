@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% block title %}Избранное{% endblock %}
+
+{% block content %}
+<h2><i class="fas fa-heart text-danger me-2"></i>Избранное</h2>
+
+{% if recipes %}
+<div class="row g-4 mt-2">
+    {% for recipe in recipes %}
+    <div class="col-md-6 col-lg-4">
+        <div class="card h-100">
+            <img src="{{ recipe.image }}" class="card-img-top" style="height: 160px; object-fit: cover;">
+            <div class="card-body d-flex flex-column">
+                <h5 class="card-title">{{ recipe.title }}</h5>
+                <a href="{% url 'recipe_detail' recipe.id %}" class="btn btn-outline-primary mt-auto">Подробнее</a>
+                <button class="btn btn-sm favorite-btn mt-2" data-recipe-id="{{ recipe.id }}">
+                    <i class="fas fa-heart text-danger"></i> В избранном
+                </button>
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+    <div class="alert alert-info mt-4">
+        <i class="fas fa-info-circle me-2"></i>Вы ещё ничего не добавили в избранное.
+    </div>
+{% endif %}
+
+<a href="{% url 'recipe_search' %}" class="btn btn-outline-secondary mt-3">← Назад к поискам</a>
+
+{% include "recipes/_favorite_js.html" %}
+{% endblock %}
