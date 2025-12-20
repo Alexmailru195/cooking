@@ -76,15 +76,10 @@ TEMPLATES = [
 WSGI_APPLICATION = 'fridge_recipes.wsgi.application'
 
 
-# База данных (Railway автоматически подключит PostgreSQL)
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': config('PGDATABASE', default=''),
-        'USER': config('PGUSER', default=''),
-        'PASSWORD': config('PGPASSWORD', default=''),
-        'HOST': config('PGHOST', default=''),
-        'PORT': config('PGPORT', default='5432'),
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / 'db.sqlite3',
     }
 }
 
